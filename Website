@@ -1,0 +1,838 @@
+import React, { useState, useEffect } from 'react';
+import { AlertCircle, Lock, MapPin, Clock, Shield, User, LogIn, Eye, EyeOff, Unlock, UserPlus } from 'lucide-react';
+
+const LockoutTriageSystem = () => {
+  const [page, setPage] = useState('login'); // 'login', 'register', 'dashboard'
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [keystrokeTimes, setKeystrokeTimes] = useState([]);
+  const [lastKeyTime, setLastKeyTime] = useState(null);
+  const [error, setError] = useState('');
+  const [users, setUsers] = useState({});
+  const [lockedAccounts, setLockedAccounts] = useState([]);
+  const [loginAttempts, setLoginAttempts] = useState({});
+  const [passwordStrength, setPasswordStrength] = useState({ score: 0, message: '', color: '' });
+  const [breachCount, setBreachCount] = useState(null);
+
+  // Common leaked passwords database (top 100 for demo)
+  const commonPasswords = [
+    '123456', 'password', '12345678', 'qwerty', '123456789', '12345', '1234', '111111', '1234567', 
+    'dragon', '123123', 'baseball', 'iloveyou', '1234567890', '1q2w3e4r', '0', 'abc123', '654321',
+    'monkey', 'mynoob', 'password1', '123321', '1qaz2wsx', 'qwertyuiop', 'superman', '1234qwer',
+    'password123', 'qwerty123', 'admin', 'letmein', 'welcome', 'monkey', 'login', 'starwars',
+    'master', 'hello', 'freedom', 'whatever', 'qazwsx', 'trustno1', 'jordan', 'password1',
+    'passw0rd', 'liverpool', 'buster', 'aaron', 'michael', 'jennifer', 'shadow', 'cookie',
+    'sunshine', 'ashley', 'bailey', 'jesus', 'ninja', 'mustang', 'princess', 'azerty',
+    'photoshop', 'batman', 'football', 'qwerty1', 'letmein', 'monkey123', 'pass123',
+    'charlie charlie', 'killer', 'trustno1', 'zxcvbnm', 'fuck', 'fuckyou', '123qwe',
+    'andrea', 'ferrari', 'computer', 'michelle', 'purple', 'samsung', '1q2w3e', 'matrix',
+    'google', 'corvette', 'maverick', 'test', 'samsung1', 'secret', 'hunter', 'soccer',
+    'harley', 'ranger', 'jordan23', 'asshole', 'pepper', 'daniel', 'chicken', 'access'
+  ];
+
+  // Simulated locations pool
+  const locations = [
+    { city: 'Mumbai', country: 'India', suspicious: false },
+    { city: 'New York', country: 'USA', suspicious: false },
+    { city: 'London', country: 'UK', suspicious: false },
+    { city: 'Moscow', country: 'Russia', suspicious: true },
+    { city: 'Beijing', country: 'China', suspicious: true },
+    { city: 'Lagos', country: 'Nigeria', suspicious: true }
+  ];
+
+  // Load data from storage on mount
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    try {
+      const usersResult = await window.storage.get('users');
+      const lockedResult = await window.storage.get('lockedAccounts');
+      const attemptsResult = await window.storage.get('loginAttempts');
+      
+      if (usersResult) setUsers(JSON.parse(usersResult.value));
+      if (lockedResult) setLockedAccounts(JSON.parse(lockedResult.value));
+      if (attemptsResult) setLoginAttempts(JSON.parse(attemptsResult.value));
+    } catch (e) {
+      console.log('No existing data, starting fresh');
+    }
+  };
+
+  const saveData = async (newUsers, newLocked, newAttempts) => {
+    try {
+      await window.storage.set('users', JSON.stringify(newUsers || users));
+      await window.storage.set('lockedAccounts', JSON.stringify(newLocked || lockedAccounts));
+      await window.storage.set('loginAttempts', JSON.stringify(newAttempts || loginAttempts));
+    } catch (e) {
+      console.error('Failed to save data:', e);
+    }
+  };
+
+  const handleKeyPress = (e) => {
+    const currentTime = Date.now();
+    if (lastKeyTime) {
+      const timeDiff = currentTime - lastKeyTime;
+      setKeystrokeTimes(prev => [...prev, timeDiff]);
+    }
+    setLastKeyTime(currentTime);
+  };
+
+  const checkPasswordStrength = (pwd) => {
+    if (!pwd) {
+      setPasswordStrength({ score: 0, message: '', color: '', breached: false });
+      setBreachCount(null);
+      return;
+    }
+
+    let score = 0;
+    let breached = false;
+    let breachEstimate = 0;
+
+    // Check if in common passwords
+    const lowerPwd = pwd.toLowerCase();
+    if (commonPasswords.includes(lowerPwd)) {
+      breached = true;
+      // Simulate breach count (higher for more common passwords)
+      const index = commonPasswords.indexOf(lowerPwd);
+      if (index < 10) breachEstimate = Math.floor(Math.random() * 9000000) + 1000000; // 1M-10M
+      else if (index < 30) breachEstimate = Math.floor(Math.random() * 900000) + 100000; // 100K-1M
+      else breachEstimate = Math.floor(Math.random() * 90000) + 10000; // 10K-100K
+    }
+
+    // Length check
+    if (pwd.length >= 8) score += 20;
+    if (pwd.length >= 12) score += 20;
+    if (pwd.length >= 16) score += 10;
+
+    // Character variety
+    if (/[a-z]/.test(pwd)) score += 10;
+    if (/[A-Z]/.test(pwd)) score += 10;
+    if (/[0-9]/.test(pwd)) score += 10;
+    if (/[^a-zA-Z0-9]/.test(pwd)) score += 15;
+
+    // Complexity patterns
+    if (!/(.)\1{2,}/.test(pwd)) score += 5; // No repeated chars
+
+    // Penalize if breached
+    if (breached) score = Math.min(score, 30);
+
+    let message = '';
+    let color = '';
+
+    if (breached) {
+      message = `⚠️ Breached! Found in ~${breachEstimate.toLocaleString()} data breaches`;
+      color = 'text-red-600';
+      setBreachCount(breachEstimate);
+    } else if (score < 30) {
+      message = '❌ Very Weak - Add more characters and variety';
+      color = 'text-red-600';
+      setBreachCount(0);
+    } else if (score < 50) {
+      message = '⚠️ Weak - Consider adding symbols and length';
+      color = 'text-orange-600';
+      setBreachCount(0);
+    } else if (score < 70) {
+      message = '✓ Medium - Good, but could be stronger';
+      color = 'text-yellow-600';
+      setBreachCount(0);
+    } else if (score < 85) {
+      message = '✓✓ Strong - Great password!';
+      color = 'text-green-600';
+      setBreachCount(0);
+    } else {
+      message = '✓✓✓ Very Strong - Excellent password!';
+      color = 'text-green-700';
+      setBreachCount(0);
+    }
+
+    setPasswordStrength({ score, message, color, breached });
+  };
+
+  const calculatePasswordSimilarity = (attempt, actual) => {
+    if (!attempt || !actual) return 0;
+    
+    // Levenshtein distance
+    const matrix = [];
+    for (let i = 0; i <= actual.length; i++) {
+      matrix[i] = [i];
+    }
+    for (let j = 0; j <= attempt.length; j++) {
+      matrix[0][j] = j;
+    }
+    for (let i = 1; i <= actual.length; i++) {
+      for (let j = 1; j <= attempt.length; j++) {
+        if (actual.charAt(i - 1) === attempt.charAt(j - 1)) {
+          matrix[i][j] = matrix[i - 1][j - 1];
+        } else {
+          matrix[i][j] = Math.min(
+            matrix[i - 1][j - 1] + 1,
+            matrix[i][j - 1] + 1,
+            matrix[i - 1][j] + 1
+          );
+        }
+      }
+    }
+    
+    const distance = matrix[actual.length][attempt.length];
+    const maxLen = Math.max(actual.length, attempt.length);
+    const similarity = ((maxLen - distance) / maxLen) * 100;
+    return Math.round(similarity);
+  };
+
+  const calculateRiskScore = (user, attempts) => {
+    let riskScore = 0;
+    const factors = {
+      unknownLocation: false,
+      vpnDetected: false,
+      unusualTime: false,
+      typingPattern: false,
+      recentPasswordChange: false,
+      slowingAttempts: false,
+      typoErrors: false
+    };
+
+    // Location analysis (simulated)
+    const currentLoc = attempts[attempts.length - 1].location;
+    if (currentLoc.suspicious) {
+      riskScore += 35;
+      factors.unknownLocation = true;
+    }
+    if (Math.random() > 0.7) {
+      riskScore += 25;
+      factors.vpnDetected = true;
+    }
+
+    // Time analysis
+    const hour = new Date().getHours();
+    if (hour < 6 || hour > 22) {
+      riskScore += 15;
+      factors.unusualTime = true;
+    }
+
+    // Password similarity analysis
+    const avgSimilarity = attempts.reduce((acc, att) => acc + att.similarity, 0) / attempts.length;
+    if (avgSimilarity > 60) {
+      riskScore -= 20;
+      factors.typoErrors = true;
+    }
+
+    // Typing pattern analysis
+    const userTypingPatterns = user.typingPatterns || [user.typingPattern || 150];
+    const userAvgTiming = userTypingPatterns.reduce((a, b) => a + b, 0) / userTypingPatterns.length;
+    
+    const attemptAvgTiming = attempts.reduce((acc, att) => {
+      if (att.keystrokeTimes.length === 0) return acc;
+      const avg = att.keystrokeTimes.reduce((a, b) => a + b, 0) / att.keystrokeTimes.length;
+      return acc + avg;
+    }, 0) / attempts.length;
+    
+    if (Math.abs(userAvgTiming - attemptAvgTiming) < 50) {
+      riskScore -= 15;
+      factors.typingPattern = true;
+    }
+
+    // Check if typing is slowing down during attempts (frustration)
+    let typingSlowingDown = false;
+    if (attempts.length > 1) {
+      for (let i = 0; i < attempts.length; i++) {
+        if (attempts[i].keystrokeTimes.length > 0) {
+          const avgSpeed = attempts[i].keystrokeTimes.reduce((a, b) => a + b, 0) / attempts[i].keystrokeTimes.length;
+          attempts[i].avgTypingSpeed = avgSpeed;
+        }
+      }
+      
+      const validAttempts = attempts.filter(a => a.avgTypingSpeed);
+      if (validAttempts.length >= 2) {
+        const firstSpeed = validAttempts[0].avgTypingSpeed;
+        const lastSpeed = validAttempts[validAttempts.length - 1].avgTypingSpeed;
+        if (lastSpeed > firstSpeed * 1.2) { // 20% slower
+          typingSlowingDown = true;
+        }
+      }
+    }
+
+    // Slowing attempts (frustration) - only considers typing speed slowing down
+    if (typingSlowingDown) {
+      riskScore -= 10;
+      factors.slowingAttempts = true;
+    }
+
+    // Recent password change
+    const daysSinceCreation = (Date.now() - user.createdAt) / (1000 * 60 * 60 * 24);
+    if (daysSinceCreation < 7) {
+      riskScore -= 10;
+      factors.recentPasswordChange = true;
+    }
+
+    riskScore = Math.max(0, Math.min(100, riskScore + 50)); // Normalize to 0-100
+    return { riskScore: Math.round(riskScore), factors };
+  };
+
+  const handleRegister = async () => {
+    if (!username || !password) {
+      setError('Please fill in all fields');
+      return;
+    }
+    if (users[username]) {
+      setError('Username already exists');
+      return;
+    }
+    if (passwordStrength.breached) {
+      setError('Cannot use a breached password. Please choose a different password.');
+      return;
+    }
+    if (passwordStrength.score < 30) {
+      setError('Password too weak. Please choose a stronger password.');
+      return;
+    }
+
+    const avgKeystrokeTiming = keystrokeTimes.length > 0 
+      ? keystrokeTimes.reduce((a, b) => a + b, 0) / keystrokeTimes.length 
+      : 150;
+
+    const newUsers = {
+      ...users,
+      [username]: {
+        password: password,
+        typingPatterns: [avgKeystrokeTiming], // Store as array for continuous learning
+        createdAt: Date.now(),
+        normalLocation: locations[Math.floor(Math.random() * 3)], // Non-suspicious location
+        normalHours: { start: 9, end: 18 },
+        successfulLogins: 0
+      }
+    };
+
+    setUsers(newUsers);
+    await saveData(newUsers, lockedAccounts, loginAttempts);
+    setError('');
+    alert('Account created successfully! You can now login.');
+    setPage('login');
+    setUsername('');
+    setPassword('');
+    setKeystrokeTimes([]);
+    setLastKeyTime(null);
+  };
+
+  const handleLogin = async () => {
+    if (!username || !password) {
+      setError('Please fill in all fields');
+      return;
+    }
+
+    // Check if admin login
+    if (username === 'admin' && password === 'admin123') {
+      setPage('dashboard');
+      setError('');
+      return;
+    }
+
+    const user = users[username];
+    if (!user) {
+      setError('User not found');
+      return;
+    }
+
+    // Check if account is locked
+    const isLocked = lockedAccounts.find(acc => acc.username === username);
+    if (isLocked) {
+      setError('Account is locked. Contact administrator.');
+      return;
+    }
+
+    // Record attempt
+    const currentAttempts = loginAttempts[username] || [];
+    const similarity = calculatePasswordSimilarity(password, user.password);
+    const attemptData = {
+      password: password,
+      similarity: similarity,
+      keystrokeTimes: [...keystrokeTimes],
+      timestamp: Date.now(),
+      location: locations[Math.floor(Math.random() * locations.length)]
+    };
+
+    const newAttempts = [...currentAttempts, attemptData];
+
+    if (password === user.password) {
+      // Successful login - update typing pattern and clear attempts
+      const currentTypingAvg = keystrokeTimes.length > 0 
+        ? keystrokeTimes.reduce((a, b) => a + b, 0) / keystrokeTimes.length 
+        : null;
+
+      if (currentTypingAvg) {
+        // Add new typing pattern to history (keep last 10 patterns)
+        const updatedPatterns = [...(user.typingPatterns || [user.typingPattern] || [150]), currentTypingAvg];
+        if (updatedPatterns.length > 10) updatedPatterns.shift();
+
+        const updatedUsers = {
+          ...users,
+          [username]: {
+            ...user,
+            typingPatterns: updatedPatterns,
+            successfulLogins: (user.successfulLogins || 0) + 1,
+            lastLoginAt: Date.now()
+          }
+        };
+        setUsers(updatedUsers);
+        await saveData(updatedUsers, lockedAccounts, {});
+      }
+
+      const updatedAttempts = { ...loginAttempts };
+      delete updatedAttempts[username];
+      setLoginAttempts(updatedAttempts);
+      
+      alert('Login successful!');
+      setError('');
+      setUsername('');
+      setPassword('');
+      setKeystrokeTimes([]);
+      setLastKeyTime(null);
+      return;
+    }
+
+    // Failed attempt
+    if (newAttempts.length >= 3) {
+      // Lock account and calculate risk
+      const { riskScore, factors } = calculateRiskScore(user, newAttempts);
+      
+      const lockData = {
+        username: username,
+        riskScore: riskScore,
+        factors: factors,
+        attempts: newAttempts,
+        lockedAt: Date.now(),
+        userInfo: user
+      };
+
+      const newLocked = [...lockedAccounts, lockData];
+      const updatedAttempts = { ...loginAttempts };
+      delete updatedAttempts[username];
+
+      setLockedAccounts(newLocked);
+      setLoginAttempts(updatedAttempts);
+      await saveData(users, newLocked, updatedAttempts);
+      
+      setError('Account locked after 3 failed attempts. Contact administrator.');
+    } else {
+      const updatedAttempts = { ...loginAttempts, [username]: newAttempts };
+      setLoginAttempts(updatedAttempts);
+      await saveData(users, lockedAccounts, updatedAttempts);
+      setError(`Incorrect password. ${3 - newAttempts.length} attempts remaining.`);
+    }
+
+    setPassword('');
+    setKeystrokeTimes([]);
+    setLastKeyTime(null);
+  };
+
+  const handleUnlock = async (username) => {
+    const newLocked = lockedAccounts.filter(acc => acc.username !== username);
+    setLockedAccounts(newLocked);
+    await saveData(users, newLocked, loginAttempts);
+  };
+
+  const getRiskColor = (score) => {
+    if (score >= 80) return 'bg-red-100 text-red-800 border-red-300';
+    if (score >= 60) return 'bg-orange-100 text-orange-800 border-orange-300';
+    if (score >= 40) return 'bg-yellow-100 text-yellow-800 border-yellow-300';
+    if (score >= 20) return 'bg-blue-100 text-blue-800 border-blue-300';
+    return 'bg-green-100 text-green-800 border-green-300';
+  };
+
+  const getRiskBadgeColor = (score) => {
+    if (score >= 80) return 'bg-red-600';
+    if (score >= 60) return 'bg-orange-600';
+    if (score >= 40) return 'bg-yellow-600';
+    if (score >= 20) return 'bg-blue-600';
+    return 'bg-green-600';
+  };
+
+  const getRiskLevel = (score) => {
+    if (score >= 80) return 'Critical';
+    if (score >= 60) return 'High';
+    if (score >= 40) return 'Medium';
+    if (score >= 20) return 'Low';
+    return 'Very Low';
+  };
+
+  if (page === 'dashboard') {
+    const sortedAccounts = [...lockedAccounts].sort((a, b) => b.riskScore - a.riskScore);
+
+    return (
+      <div className="min-h-screen bg-gray-50">
+        <div className="bg-white border-b border-gray-200 shadow-sm">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="bg-indigo-600 p-2 rounded-lg">
+                  <Shield className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <h1 className="text-2xl font-bold text-gray-900">SecureAuth AI</h1>
+                  <p className="text-sm text-gray-600">Account Lockout Triage Dashboard</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setPage('login')}
+                className="px-4 py-2 text-gray-600 hover:text-gray-900 transition"
+              >
+                Logout
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+            <div className="bg-white rounded-lg shadow p-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600">Total Locked</p>
+                  <p className="text-2xl font-bold text-gray-900">{lockedAccounts.length}</p>
+                </div>
+                <Lock className="w-8 h-8 text-indigo-600" />
+              </div>
+            </div>
+            <div className="bg-white rounded-lg shadow p-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600">High Risk</p>
+                  <p className="text-2xl font-bold text-red-600">
+                    {lockedAccounts.filter(a => a.riskScore >= 60).length}
+                  </p>
+                </div>
+                <AlertCircle className="w-8 h-8 text-red-600" />
+              </div>
+            </div>
+            <div className="bg-white rounded-lg shadow p-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600">Low Risk</p>
+                  <p className="text-2xl font-bold text-green-600">
+                    {lockedAccounts.filter(a => a.riskScore < 40).length}
+                  </p>
+                </div>
+                <Shield className="w-8 h-8 text-green-600" />
+              </div>
+            </div>
+            <div className="bg-white rounded-lg shadow p-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600">Total Users</p>
+                  <p className="text-2xl font-bold text-gray-900">{Object.keys(users).length}</p>
+                </div>
+                <User className="w-8 h-8 text-indigo-600" />
+              </div>
+            </div>
+          </div>
+
+          {sortedAccounts.length === 0 ? (
+            <div className="bg-white rounded-lg shadow p-12 text-center">
+              <Shield className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+              <h3 className="text-xl font-semibold text-gray-900 mb-2">No Locked Accounts</h3>
+              <p className="text-gray-600">All accounts are secure. Locked accounts will appear here.</p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-lg shadow">
+              <div className="px-6 py-4 border-b border-gray-200">
+                <h2 className="text-xl font-bold text-gray-900">Locked Accounts - Priority Queue</h2>
+                <p className="text-sm text-gray-600 mt-1">Sorted by AI risk assessment (highest risk first)</p>
+              </div>
+              
+              <div className="divide-y divide-gray-200">
+                {sortedAccounts.map((account, idx) => (
+                  <div key={idx} className="p-6 hover:bg-gray-50 transition">
+                    <div className="flex items-start justify-between mb-4">
+                      <div className="flex items-center gap-4">
+                        <div className={`w-20 h-20 rounded-lg ${getRiskBadgeColor(account.riskScore)} flex flex-col items-center justify-center text-white`}>
+                          <span className="text-2xl font-bold">{account.riskScore}</span>
+                          <span className="text-xs">Risk</span>
+                        </div>
+                        <div>
+                          <h3 className="text-lg font-semibold text-gray-900">{account.username}</h3>
+                          <div className="flex items-center gap-2 mt-1">
+                            <span className={`px-3 py-1 rounded-full text-xs font-semibold border ${getRiskColor(account.riskScore)}`}>
+                              {getRiskLevel(account.riskScore)} Risk
+                            </span>
+                            <span className="text-sm text-gray-500">
+                              {new Date(account.lockedAt).toLocaleTimeString()}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleUnlock(account.username)}
+                        className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition flex items-center gap-2"
+                      >
+                        <Unlock className="w-4 h-4" />
+                        Unlock
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                      <div className="flex items-start gap-2">
+                        <MapPin className="w-4 h-4 text-gray-400 mt-1 flex-shrink-0" />
+                        <div>
+                          <p className="text-xs text-gray-500">Last Attempt Location</p>
+                          <p className="text-sm font-medium text-gray-900">
+                            {account.attempts[account.attempts.length - 1].location.city}, {account.attempts[account.attempts.length - 1].location.country}
+                          </p>
+                          <p className="text-xs text-gray-500">
+                            Normal: {account.userInfo.normalLocation.city}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-start gap-2">
+                        <Clock className="w-4 h-4 text-gray-400 mt-1 flex-shrink-0" />
+                        <div>
+                          <p className="text-xs text-gray-500">Attempt Time</p>
+                          <p className="text-sm font-medium text-gray-900">
+                            {new Date(account.attempts[account.attempts.length - 1].timestamp).toLocaleTimeString()}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-gray-400 mt-1 flex-shrink-0" />
+                        <div>
+                          <p className="text-xs text-gray-500">Failed Attempts</p>
+                          <p className="text-sm font-medium text-gray-900">{account.attempts.length} attempts</p>
+                        </div>
+                      </div>
+                      <div className="flex items-start gap-2">
+                        <Shield className="w-4 h-4 text-gray-400 mt-1 flex-shrink-0" />
+                        <div>
+                          <p className="text-xs text-gray-500">Avg Password Similarity</p>
+                          <p className="text-sm font-medium text-gray-900">
+                            {Math.round(account.attempts.reduce((acc, att) => acc + att.similarity, 0) / account.attempts.length)}%
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-gray-50 rounded-lg p-4 mb-4">
+                      <p className="text-sm font-semibold text-gray-700 mb-3">Password Attempts Analysis:</p>
+                      <div className="space-y-2">
+                        {account.attempts.map((att, i) => (
+                          <div key={i} className="flex items-center justify-between text-sm">
+                            <span className="text-gray-600">Attempt {i + 1}:</span>
+                            <span className="font-mono text-gray-900">{att.password}</span>
+                            <span className={`px-2 py-1 rounded text-xs ${att.similarity > 60 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                              {att.similarity}% match
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="bg-gray-50 rounded-lg p-4">
+                      <p className="text-sm font-semibold text-gray-700 mb-3">AI Analysis Factors:</p>
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        {account.factors.unknownLocation && (
+                          <div className="flex items-center gap-2 text-red-700">
+                            <div className="w-2 h-2 bg-red-600 rounded-full"></div>
+                            <span className="text-xs">Unknown Location</span>
+                          </div>
+                        )}
+                        {account.factors.vpnDetected && (
+                          <div className="flex items-center gap-2 text-red-700">
+                            <div className="w-2 h-2 bg-red-600 rounded-full"></div>
+                            <span className="text-xs">VPN Detected</span>
+                          </div>
+                        )}
+                        {account.factors.unusualTime && (
+                          <div className="flex items-center gap-2 text-orange-700">
+                            <div className="w-2 h-2 bg-orange-600 rounded-full"></div>
+                            <span className="text-xs">Unusual Time</span>
+                          </div>
+                        )}
+                        {account.factors.typingPattern && (
+                          <div className="flex items-center gap-2 text-green-700">
+                            <div className="w-2 h-2 bg-green-600 rounded-full"></div>
+                            <span className="text-xs">Typing Match</span>
+                          </div>
+                        )}
+                        {account.factors.recentPasswordChange && (
+                          <div className="flex items-center gap-2 text-blue-700">
+                            <div className="w-2 h-2 bg-blue-600 rounded-full"></div>
+                            <span className="text-xs">Recent Account</span>
+                          </div>
+                        )}
+                        {account.factors.slowingAttempts && (
+                          <div className="flex items-center gap-2 text-green-700">
+                            <div className="w-2 h-2 bg-green-600 rounded-full"></div>
+                            <span className="text-xs">Slowing Attempts</span>
+                          </div>
+                        )}
+                        {account.factors.typoErrors && (
+                          <div className="flex items-center gap-2 text-green-700">
+                            <div className="w-2 h-2 bg-green-600 rounded-full"></div>
+                            <span className="text-xs">Typo Pattern</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md">
+        <div className="text-center mb-8">
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-indigo-600 rounded-full mb-4">
+            <Shield className="w-8 h-8 text-white" />
+          </div>
+          <h1 className="text-3xl font-bold text-gray-800 mb-2">SecureAuth AI</h1>
+          <p className="text-gray-600">Account Lockout Triage System</p>
+        </div>
+        
+        <div className="space-y-6">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Username
+            </label>
+            <div className="relative">
+              <User className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                onKeyDown={handleKeyPress}
+                className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                placeholder="Enter username"
+              />
+            </div>
+          </div>
+          
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Password
+            </label>
+            <div className="relative">
+              <Lock className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
+              <input
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (page === 'register') checkPasswordStrength(e.target.value);
+                }}
+                onKeyDown={handleKeyPress}
+                className="w-full pl-10 pr-12 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                placeholder="Enter password"
+              />
+              <button
+                onClick={() => setShowPassword(!showPassword)}
+                className="absolute right-3 top-3 text-gray-400 hover:text-gray-600"
+              >
+                {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
+            </div>
+          </div>
+
+          {page === 'register' && password && (
+            <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+              <div className="mb-2">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-sm font-medium text-gray-700">Password Strength</span>
+                  <span className={`text-sm font-semibold ${passwordStrength.color}`}>
+                    {passwordStrength.score}%
+                  </span>
+                </div>
+                <div className="w-full bg-gray-200 rounded-full h-2">
+                  <div
+                    className={`h-2 rounded-full transition-all ${
+                      passwordStrength.breached ? 'bg-red-600' :
+                      passwordStrength.score < 30 ? 'bg-red-500' :
+                      passwordStrength.score < 50 ? 'bg-orange-500' :
+                      passwordStrength.score < 70 ? 'bg-yellow-500' :
+                      passwordStrength.score < 85 ? 'bg-green-500' : 'bg-green-600'
+                    }`}
+                    style={{ width: `${passwordStrength.score}%` }}
+                  />
+                </div>
+              </div>
+              <p className={`text-sm ${passwordStrength.color} font-medium`}>
+                {passwordStrength.message}
+              </p>
+              {breachCount !== null && breachCount === 0 && (
+                <p className="text-xs text-green-600 mt-2">
+                  ✓ Not found in known data breaches
+                </p>
+              )}
+            </div>
+          )}
+
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
+              {error}
+            </div>
+          )}
+          
+          {page === 'login' ? (
+            <>
+              <button
+                onClick={handleLogin}
+                className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold hover:bg-indigo-700 transition flex items-center justify-center gap-2"
+              >
+                <LogIn className="w-5 h-5" />
+                Sign In
+              </button>
+              <button
+                onClick={() => {
+                  setPage('register');
+                  setError('');
+                  setUsername('');
+                  setPassword('');
+                }}
+                className="w-full bg-white text-indigo-600 py-3 rounded-lg font-semibold border-2 border-indigo-600 hover:bg-indigo-50 transition flex items-center justify-center gap-2"
+              >
+                <UserPlus className="w-5 h-5" />
+                Create Account
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={handleRegister}
+                className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold hover:bg-indigo-700 transition flex items-center justify-center gap-2"
+              >
+                <UserPlus className="w-5 h-5" />
+                Register
+              </button>
+              <button
+                onClick={() => {
+                  setPage('login');
+                  setError('');
+                  setUsername('');
+                  setPassword('');
+                }}
+                className="w-full bg-white text-gray-600 py-3 rounded-lg font-semibold border-2 border-gray-300 hover:bg-gray-50 transition"
+              >
+                Back to Login
+              </button>
+            </>
+          )}
+        </div>
+        
+        <div className="mt-6 pt-6 border-t border-gray-200">
+          <p className="text-xs text-gray-500 text-center">
+            {page === 'login' 
+              ? 'Admin access: username "admin", password "admin123"'
+              : 'Create your account to test the lockout system'
+            }
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default LockoutTriageSystem;
